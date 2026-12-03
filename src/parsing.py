@@ -64,8 +64,8 @@ class MapParser():
             with open(path, "r", encoding="utf-8") as file:
                 params: list[tuple[int, str, str]] = []
                 for position, line in enumerate(file, 1):
-                    line = line.strip()
-                    if line.startswith("#") or not line:
+                    line = line.partition('#')[0].strip()
+                    if not line:
                         continue
                     key, sep, value = line.partition(":")
                     if not sep:
@@ -89,7 +89,6 @@ class MapParser():
         Transforma la definición de un hub en una instancia validada de `Hub`.
         """
         mandatory, sep, opt = value.partition("[")
-        print("\n=== Getting hub ===")
         mandatory = mandatory.strip()
         mand = mandatory.split()
         if len(mand) != 3:
@@ -129,8 +128,6 @@ class MapParser():
         if is_endpoint:
             hub_params["max_drones"] = None
         new_hub = Hub.model_validate(hub_params)
-
-        print(f"Created: {new_hub}")
         return new_hub
 
     @staticmethod
@@ -148,7 +145,6 @@ class MapParser():
         Transforma un string de conexión en
         una instancia validada de `Connection`.
         """
-        print("\n=== Parsing connection ===")
         max_link_capacity = 1
         mandatory, sep_mand, opt = raw_value.partition("[")
         origin, sep_conn, dest = mandatory.strip().partition("-")
@@ -195,7 +191,6 @@ class MapParser():
             dest_hub=destiny_hub,
             max_link_capacity=max_link_capacity
         )
-        print(f"Created: {new_conn}")
         return new_conn
 
     def get_graph(self, path: str) -> MapGraph:
@@ -219,7 +214,6 @@ class MapParser():
             try:
                 match key:
                     case "nb_drones":
-                        print("\n=== Getting nb_drones ===")
                         if nb_drones is not None:
                             raise ValueError("Duplicate 'nb_drones'")
                         if not value.isdigit() or int(value) <= 0:
@@ -262,9 +256,9 @@ class MapParser():
 
                     case "connection":
                         conn = self.parse_connection(value, hubs_dict)
-                        for conn in connections:
+                        for c in connections:
                             if {
-                                conn.origin_hub.name, conn.dest_hub.name
+                                c.origin_hub.name, c.dest_hub.name
                                 } == {
                                     conn.origin_hub.name, conn.dest_hub.name}:
                                 raise ValueError(
