@@ -43,6 +43,22 @@ class MapGraph(BaseModel):
     end_hub: Hub = Field(...)
     connections: list[Connection] = Field(...)
 
+    def get_neighbors(self, hub_name: str) -> list[tuple[Hub, Connection]]:
+        """ Dado el nombre de un hub, devuelve sus vecinos
+        accesibles junto a la conexion que los une """
+
+        result: list[tuple[Hub, Connection]] = []
+        for c in self.connections:
+            if c.origin_hub.name == hub_name:
+                neighbor = c.dest_hub
+            elif c.dest_hub.name == hub_name:
+                neighbor = c.origin_hub
+            else:
+                continue
+            if neighbor.zone != HubType.BLOCKED:
+                result.append((neighbor, c))
+        return result
+
 
 class Drone:
     def __init__(self, drone_id: str, start_hub: str) -> None:
