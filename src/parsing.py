@@ -1,8 +1,22 @@
+"""Parser of Fly-in map files.
+
+It reads a map (.txt), checks every line and builds a validated
+MapGraph. Every problem raises a ValueError that says which line is
+wrong, so main.py can show a clear message instead of crashing.
+"""
+
 from enum import Enum
 from src.models import MapGraph, Hub, Connection
 
 
 class ValidKeys(str, Enum):
+    """Keys allowed inside the optional [...] block of a line.
+
+    color, zone and max_drones belong to zones; max_link_capacity
+    belongs to connections. ValidKeys(key) fails for any other key,
+    which is how unknown keys are rejected.
+    """
+
     COLOR = "color"
     MAX_DRONES = "max_drones"
     ZONE = "zone"
@@ -10,12 +24,33 @@ class ValidKeys(str, Enum):
 
 
 class MapParser():
+    """Turn a map file into a MapGraph.
+
+    It works in two stages:
+    1. input_parser splits the file into (line, key, value) tuples.
+    2. get_graph walks those tuples once and builds zones and
+       connections, checking order, duplicates and references.
     """
-    Parser principal de archivos de mapas (.txt)
-    para construir un objeto MapGraph.
-    """
+
     @staticmethod
     def optionals_check(opt: str, owner: str) -> list[str]:
+        """Check the syntax of an optional block and split it into items.
+
+        It receives the text after '[', for example
+        "color=red max_drones=2]". That text must end with exactly one
+        ']', contain no other bracket and not be empty.
+
+        Args:
+            opt: Text of the block after the opening '['.
+            owner: Zone or connection that owns the block, only used
+                in error messages.
+
+        Returns:
+            The items, for example ["color=red", "max_drones=2"].
+
+        Raises:
+            ValueError: If the block is malformed.
+        """
         opt = opt.strip()
         if not opt.endswith("]"):
             raise ValueError(f"Missing closing bracket in: {owner}")
@@ -29,7 +64,22 @@ class MapParser():
 
     @staticmethod
     def get_optionals(items: list[str]) -> dict[str, str | int]:
-        """Extrae las parejas clave=valor"""
+        """Turn "key=value" items into a dictionary.
+
+        Each key must be a ValidKeys member and appear only once.
+        Capacities (max_drones, max_link_capacity) must be positive
+        integers and are converted to int; other values stay as text.
+
+        Args:
+            items: Items returned by optionals_check.
+
+        Returns:
+            The options, for example {"color": "red", "max_drones": 2}.
+
+        Raises:
+            ValueError: If an item has no '=', a key is unknown or
+                repeated, or a capacity is not a positive integer.
+        """
         elements: dict[str, str | int] = {}
         for item in items:
             key, sep, value = item.partition("=")
@@ -56,9 +106,21 @@ class MapParser():
 
     @staticmethod
     def input_parser(path: str) -> list[tuple[int, str, str]]:
-        """
-        Lee el archivo `.txt`, ignora comentarios (`#`) y líneas vacías,
-        y devuelve una lista de diccionarios `{directiva: valor}`.
+        """Read the map file and split it into (line, key, value) tuples.
+
+        Everything after '#' is a comment, and empty lines are skipped.
+        Every other line must look like "key: value". The line number
+        is kept so that later errors can say where the problem is.
+
+        Args:
+            path: Path of the map file.
+
+        Returns:
+            For example [(2, "nb_drones", "4"), (4, "hub", "a 1 0")].
+
+        Raises:
+            ValueError: If the file cannot be opened or a line has no
+                ':' separator.
         """
         try:
             with open(path, "r", encoding="utf-8") as file:
@@ -85,8 +147,23 @@ class MapParser():
 
     @staticmethod
     def parse_hub(value: str, is_endpoint: bool) -> Hub:
-        """
-        Transforma la definición de un hub en una instancia validada de `Hub`.
+        """Build a validated Hub from the text of a zone line.
+
+        The text is "<name> <x> <y> [options]". The name cannot contain
+        '-', because a dash separates the two zones of a connection,
+        and the coordinates must be integers. The options may set
+        color, zone and max_drones. start_hub and end_hub get
+        max_drones=None because they have no capacity limit.
+
+        Args:
+            value: Text after "hub:", "start_hub:" or "end_hub:".
+            is_endpoint: True for start_hub and end_hub.
+
+        Returns:
+            The new zone.
+
+        Raises:
+            ValueError: If the text or any option is invalid.
         """
         mandatory, sep, opt = value.partition("[")
         mandatory = mandatory.strip()
@@ -132,6 +209,17 @@ class MapParser():
 
     @staticmethod
     def register_hub(hub: Hub, hubs_dict: dict[str, Hub]) -> None:
+        """Add a zone to hubs_dict, rejecting repeated names or places.
+
+        Not used yet: get_graph checks repeated names by itself.
+
+        Args:
+            hub: Zone to add.
+            hubs_dict: Zones defined so far, by name.
+
+        Raises:
+            ValueError: If the name or the coordinates already exist.
+        """
         if hub.name in hubs_dict:
             raise ValueError(f"Duplicate hub name '{hub.name}'")
         for existing in hubs_dict.values():
@@ -141,9 +229,22 @@ class MapParser():
 
     @staticmethod
     def parse_connection(raw_value: str, hubs: dict[str, Hub]) -> Connection:
-        """
-        Transforma un string de conexión en
-        una instancia validada de `Connection`.
+        """Build a validated Connection from the text of a connection line.
+
+        The text is "<zone1>-<zone2> [max_link_capacity=N]". Both zones
+        must be defined before (zones come before their connections), a
+        zone cannot connect to itself, and the only allowed option is
+        max_link_capacity, which is 1 by default.
+
+        Args:
+            raw_value: Text after "connection:".
+            hubs: Zones defined so far, by name.
+
+        Returns:
+            The new connection.
+
+        Raises:
+            ValueError: If the format, a zone or the option is invalid.
         """
         max_link_capacity = 1
         mandatory, sep_mand, opt = raw_value.partition("[")
@@ -194,9 +295,25 @@ class MapParser():
         return new_conn
 
     def get_graph(self, path: str) -> MapGraph:
-        """
-        Orquesta la lectura del archivo y construye el `MapGraph`
-        en una única iteración (Single-Pass).
+        """Read a map file and return the validated MapGraph.
+
+        The first directive must be nb_drones. Then every line is
+        handled by its key: nb_drones, start_hub, hub, end_hub or
+        connection, all in a single pass. Repeated zone names, repeated
+        connections (in either direction) and a second start or end are
+        rejected. Any ValueError is raised again with "line N:" in
+        front, keeping the original error as its cause. At the end,
+        pydantic validates the whole map.
+
+        Args:
+            path: Path of the map file.
+
+        Returns:
+            The validated map.
+
+        Raises:
+            ValueError: If anything in the map is invalid. Pydantic's
+                ValidationError is also a ValueError.
         """
         nb_drones = None
         start_hub = None
